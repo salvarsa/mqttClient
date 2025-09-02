@@ -1,133 +1,160 @@
-#include <Wifi.h>
+#include <WiFi.h>
 #include <PubSubClient.h>
-#include <HttpClient.h>
+#include <DHT.h>
+#include <U8g2lib.h>
 
-// setup wifi credentials
+// ------------------- CONFIG WIFI -------------------
 // const char* ssid = "Codecraft Devs";
 // const char* password = "CODEcr4ftD3V2023!";
 // const char* server = "10.2.20.113";
-// const char* ssid = "Alvarsa";
-// const char* password = "42875029";
+const char* ssid = "Alvarsa";
+const char* password = "42875029";
 
-// setup mqtt server credentials
-//const char* mqtt_server = "192.168.1.52";
-//const int port = 1716;
+// ------------------- CONFIG MQTT -------------------
+const char* mqtt_server = "192.168.1.52";
+// const char* mqtt_server = "10.2.20.113";
+const int mqtt_port = 1883;
 
-//consfiguracion de pines
-const int tempPin = 32;
-const int presPin = 32;
-const int airPin = 12;
-const int lightPin = 14;
+// ------------------- CONFIG DHT -------------------
+#define DHTPIN 2
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
 
-//Configuracioin WIFI y MQTT Client
-WifiClient espClient;
-PubSubClient client(espClient)
+// ------------------- CONFIG LEDS -------------------
+#define LED1 16
+#define LED2 17
+#define LED3 18
 
-void wifiConnect() {
+// ------------------- CONFIG OLED -------------------
+#define OLED_SCL 22
+#define OLED_SDA 21
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE, OLED_SCL, OLED_SDA);
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+// ------------------- FUNCIONES -------------------
+void drawText(const char* line1, const char* line2 = "", const char* line3 = "") {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_ncenB08_tr);
+  u8g2.drawStr(0, 12, line1);
+  if (line2[0] != '\0') u8g2.drawStr(0, 28, line2);
+  if (line3[0] != '\0') u8g2.drawStr(0, 44, line3);
+  u8g2.sendBuffer();
+}
+
+void setup_wifi() {
   delay(10);
-  Serial.print("Conectando ...");
+  Serial.println();
+  Serial.print("Conectando a: ");
   Serial.println(ssid);
 
-  while(WiFi.status() == WL_CONNECTED){
+  drawText("Conectando WiFi", ssid);
+
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
   }
-  Serial.print("");
-  Serial.println("\nConectado!");
+
+  Serial.println("");
+  Serial.println("WiFi conectado");
   Serial.print("IP: ");
   Serial.println(WiFi.localIP());
+
+  drawText("WiFi Conectado", WiFi.localIP().toString().c_str());
 }
 
-//Esta funcion es para reconectar el esp32 al wifi y al broker
-void reconnectClient() {
-  while(!client.connected(){
-    if(client.connect("ESP32Client")){
-      Serial.println("\nConectado!");
-      
-      // se suscrbe a un topico del broker
-      client.subscribe("esp/cmd");
-    } else {
-      Serial.print("fallo la reconexión");
-      Serial.print(client.state());
-      Serial.print("Espere 5 segundo para reconectar");
-      delay(5000); 
-    }
-  })
-}
-
-void callback(char * topic, byte * payload, unsingned int length){
+void callback(char* topic, byte* payload, unsigned int length) {
   String message;
-  for (int i = 0; i < length; i++){
+  for (int i = 0; i < length; i++) {
     message += (char)payload[i];
   }
+
+  Serial.print("Mensaje recibido [");
+  Serial.print(topic);
+  Serial.print("]: ");
   Serial.println(message);
 
-  // manejador del mensaje
-  if (String(topi) == "esp/cmd"){
-     Serial.println("mensaje: " + message);
-     parseStr(message);
+  if (String(topic) == "esp32/led1") {
+    digitalWrite(LED1, (message == "ON") ? HIGH : LOW);
+  } else if (String(topic) == "esp32/led2") {
+    digitalWrite(LED2, (message == "ON") ? HIGH : LOW);
+  } else if (String(topic) == "esp32/led3") {
+    digitalWrite(LED3, (message == "ON") ? HIGH : LOW);
   }
 }
 
-void parseStr(const String& str){
-  int commaIndex = str.indexOf(",");
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Intentando conexión MQTT...");
+    drawText("Conectando MQTT", mqtt_server);
 
-  String sensorName = str.substring(0, commaIndex);
-  int pinState = str.substring(commaIndex + 1).toInt();
-  Serial.println("sensorName: " + sensorName + ", pinState: " + pinState);
+    if (client.connect("ESP32Client")) {
+      Serial.println("Conectado");
+      drawText("MQTT Conectado");
 
-  if (sensorName == "temperature"){
-    digitalWrite(tempPin, pinState);
-  } else if(sensorName == "pressure"){
-    digitalWrite(presPin, pinState);
-  } else if(sensorName == "air"){
-    digitalWrite(airPin, pinState);
-  } else if(sensorName == "light"){
-    digitalWrite(lightPin, pinState);
-  } else {
-    // handle unknow sensor names 
+      client.subscribe("esp32/led1");
+      client.subscribe("esp32/led2");
+      client.subscribe("esp32/led3");
+    } else {
+      Serial.print("Fallo, rc=");
+      Serial.print(client.state());
+      Serial.println(" Reintentando en 5 segundos");
+      drawText("MQTT fallo", "Reintentando...");
+      delay(5000);
+    }
   }
-
 }
 
 void setup() {
   Serial.begin(115200);
-  wifiConnect(); n
-  client.setServer(mqtt_server, 1883);
-  client.setCallback(callback);
+  dht.begin();
 
-  //Configuracion de los pines
-  pinMode(tempPin, OUTPUT);
-  pinMode(presPin, OUTPUT);
-  pinMode(airPin, OUTPUT);
-  pinMode(lightPin, OUTPUT);
+  pinMode(LED1, OUTPUT);
+  pinMode(LED2, OUTPUT);
+  pinMode(LED3, OUTPUT);
+
+  u8g2.begin();
+  drawText("Iniciando ESP32");
+
+  setup_wifi();
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
 }
 
 void loop() {
-  if(!client.connected()){
-    reconnectClient();
+  if (!client.connected()) {
+    reconnect();
   }
   client.loop();
-  
-  //simulando los datos de los sensores
-  float temperature = ramdom(0, 100) + ramdom(0, 100) / 100.0;
-  float pressure = ramdom(0, 100) + ramdom(0, 100) / 100.0;
-  float airQuality = ramdom(0, 100) + ramdom(0, 100) / 100.0;hugo juego
-  
-  float light = ramdom(0, 100) + ramdom(0, 100) / 100.0;
 
-  //combinar valores en un string
-  String payload = String(temperature) + "," +
-                   String(pressure) + "," +
-                   String(airQuality) + "," +
-                   String(light);
+  static unsigned long lastMsg = 0;
+  unsigned long now = millis();
+  if (now - lastMsg > 5000) {
+    lastMsg = now;
 
-  //Publicar los datos del payload
-  client.publish("home/sensors/data", payload.c_tr();
-  Serial.print("Data de sensores enviada: ");
-  Serial.print(payload);
+    float h = dht.readHumidity();
+    float t = dht.readTemperature();
 
-  delay(500);
+    if (isnan(h) || isnan(t)) {
+      Serial.println("Error al leer del DHT!");
+      drawText("Error DHT!");
+      return;
+    }
 
-  
+    char tempString[8];
+    char humString[8];
+    dtostrf(t, 6, 2, tempString);
+    dtostrf(h, 6, 2, humString);
+
+    client.publish("esp32/temperatura", tempString);
+    client.publish("esp32/humedad", humString);
+
+    Serial.printf("Temperatura: %s °C | Humedad: %s %%\n", tempString, humString);
+
+    // Mostrar en OLED
+    drawText("Temp:", tempString, humString);
+  }
 }
